@@ -13,9 +13,16 @@ buys:
     price: 46.7
     shares: 4070
     note: "initial buy"
+  - date: "2026-12-23T09:55:00-05:00"
+    price: 45.292135
+    shares: 4000
+    fx: 51.4863
+    note: "added on the way down"
 proofs:
   - /proofs/ch06-mww7fh59a49es1.png
   - /proofs/ch06-mww7fmvo6myxr5.png
+  - /proofs/ch06-my0a31emssbamy.png
+  - /proofs/ch06-my0a3780sej73q.png
 exitTest: "I won't sell until it's at least a 10-bagger from my average price."
 ---
 
@@ -40,3 +47,5 @@ Plenty. Retail is a brutally hard business, and growing a store footprint is exa
 > The record continues below this line — append-only, each entry dated.
 > The original text above is never touched. Quarterly checks, splits,
 > dividends, and any options hedge on this position go here.
+
+**Dec 23, 2026** — Added more. I bought 4,000 more shares at about 45.29 lira each (roughly $0.88), which takes my position to 8,070 shares. This is me doing what I said I'd do on day one: keep adding as my conviction grows. Same plan: I'm not selling until it's at least a 10-bagger from my average.
