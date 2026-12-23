@@ -4,9 +4,8 @@ import { appendBuyToFile, appendNoteToFile, appendProofToFile } from "@/lib/chap
 import {
   getFileFromGitHub,
   updateFileOnGitHub,
-  getBinaryFileFromGitHub,
+  createFileOnGitHub,
   createBinaryFileOnGitHub,
-  updateBinaryFileOnGitHub,
   triggerVercelDeploy,
 } from "@/lib/github";
 
@@ -28,10 +27,8 @@ async function liveFx(currency: string): Promise<number | undefined> {
   }
 }
 
-// Re-anchor the (now longer) chapter to Bitcoin via OpenTimestamps. An append
-// changes the file, so the old stamp no longer matches; we stamp the new text
-// and overwrite the .ots. The ORIGINAL stays provable via the git commit
-// history (every version is timestamped by GitHub and never force-pushed).
+// Stamp the chapter-with-add-on as an ADDITIONAL OpenTimestamps proof. The
+// original seal is left exactly as it is; the add-on just gets its own.
 async function restampOts(slug: string, fileText: string): Promise<boolean> {
   try {
     const otsMod = await import("opentimestamps");
@@ -46,12 +43,14 @@ async function restampOts(slug: string, fileText: string): Promise<boolean> {
     const detached = O.DetachedTimestampFile.fromHash(new O.Ops.OpSHA256(), digest);
     await O.stamp(detached);
     const b64 = Buffer.from(detached.serializeToBytes()).toString("base64");
-    const otsPath = `public/proofs/ots/${slug}.ots`;
-    const existing = await getBinaryFileFromGitHub(otsPath);
-    const msg = `Re-stamp ${slug}.ots after append (OpenTimestamps)`;
-    const res = existing.ok
-      ? await updateBinaryFileOnGitHub(otsPath, b64, existing.sha, msg)
-      : await createBinaryFileOnGitHub(otsPath, b64, msg);
+    // A NEW proof file for this add-on. The chapter's original {slug}.ots and
+    // its Bitcoin sidecar are never touched.
+    const otsPath = `public/proofs/ots/${slug}.add-${Date.now().toString(36)}.ots`;
+    const res = await createBinaryFileOnGitHub(
+      otsPath,
+      b64,
+      `Blockchain timestamp (OpenTimestamps) for add-on to ${slug}`
+    );
     return res.ok;
   } catch {
     return false;
@@ -151,6 +150,15 @@ export async function POST(req: Request) {
   if (!commit.ok) {
     return NextResponse.json({ ok: false, error: commit.error }, { status: 502 });
   }
+
+  // Keep a byte-exact copy of the chapter as it was before its first append, so
+  // the original seal can still be checked against the exact text it sealed.
+  // Created once; a later append finds it already there and leaves it alone.
+  await createFileOnGitHub(
+    `public/proofs/ots/${slug}.sealed.md`,
+    file.content,
+    `Keep the sealed original of ${slug} (before its first add-on)`
+  ).catch(() => null);
 
   // Re-stamp when a buy or a proof changed the evidentiary record; a prose-only
   // note still changes the file, but the git commit time is proof enough for it.

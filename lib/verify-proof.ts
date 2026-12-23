@@ -89,15 +89,25 @@ export async function verifyChapterProof(slug: string): Promise<ProofVerificatio
 
   // Check 1: hash the canonical committed chapter file (GitHub raw = the exact
   // bytes that were stamped, LF endings) and compare to the .ots commitment.
+  // If the chapter has had add-ons since, the seal is checked against the kept
+  // byte-exact copy of the chapter as it was sealed ({slug}.sealed.md).
   let fileHash: string | null = null;
-  try {
-    const res = await fetch(rawFileUrl, { next: { revalidate: 3600 } });
-    if (res.ok) {
-      const buf = Buffer.from(await res.arrayBuffer());
-      fileHash = createHash("sha256").update(buf).digest("hex");
+  const sealedAbs = path.join(process.cwd(), "public", "proofs", "ots", `${slug}.sealed.md`);
+  if (fs.existsSync(sealedAbs)) {
+    // The sealed bytes use LF; a Windows checkout may hand us CRLF, so normalize.
+    const sealedText = fs.readFileSync(sealedAbs, "utf8").replace(/\r\n/g, "\n");
+    fileHash = createHash("sha256").update(Buffer.from(sealedText, "utf8")).digest("hex");
+    base.rawFileUrl = `/proofs/ots/${slug}.sealed.md`;
+  } else {
+    try {
+      const res = await fetch(rawFileUrl, { next: { revalidate: 3600 } });
+      if (res.ok) {
+        const buf = Buffer.from(await res.arrayBuffer());
+        fileHash = createHash("sha256").update(buf).digest("hex");
+      }
+    } catch {
+      /* leave fileHash null */
     }
-  } catch {
-    /* leave fileHash null */
   }
   const fileMatches = Boolean(fileHash && otsFileHash && fileHash === otsFileHash);
 
