@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { renderMarkdown } from "@/lib/markdown";
-import { getChapter, loadChapters, costBasis, totalShares, firstBuyDate, chapterOtsUrl, chapterBitcoinProof, fmtPrice, buyUsdPerShare } from "@/lib/chapters";
+import { getChapter, loadChapters, costBasis, totalShares, firstBuyDate, chapterOtsUrl, chapterBitcoinProof, chapterSealedUrl, fmtPrice, buyUsdPerShare } from "@/lib/chapters";
 import { getChapterPerf, getChapterCandles } from "@/lib/quotes";
 import { formatFillTime, formatDate } from "@/lib/format";
 import BrandMark from "@/components/BrandMark";
@@ -146,6 +146,7 @@ export default async function ChapterPage({
           proofs={chapter.proofs}
           otsUrl={chapterOtsUrl(chapter.slug)}
           btc={chapterBitcoinProof(chapter.slug)}
+          sealedUrl={chapterSealedUrl(chapter.slug)}
         />
       </div>
 

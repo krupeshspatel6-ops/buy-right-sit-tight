@@ -179,9 +179,12 @@ export default function AdminEditor({
       });
       const data = await resp.json();
       if (data.ok) {
+        const warns: string[] = Array.isArray(data.warnings) ? data.warnings : [];
         setApStatus({
-          kind: "ok",
-          msg: `Appended ${data.appended.join(" + ")} to ${apSlug}. The original text was not touched.`,
+          kind: warns.length ? "err" : "ok",
+          msg:
+            `Appended ${data.appended.join(" + ")} to ${apSlug}. The original text was not touched.` +
+            (warns.length ? ` BUT: ${warns.join(" ")} The proof files need a manual fix.` : ""),
         });
         setApPrice("");
         setApShares("");

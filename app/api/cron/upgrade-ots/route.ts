@@ -6,6 +6,8 @@ import {
   getFileFromGitHub,
   createFileOnGitHub,
   updateFileOnGitHub,
+  listDirOnGitHub,
+  retryCommit,
   triggerVercelDeploy,
 } from "@/lib/github";
 
@@ -13,11 +15,60 @@ export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
-// Daily job: a freshly published chapter's OpenTimestamps proof is "pending"
-// (calendar-only) until Bitcoin confirms it ~a day later. This upgrades any
-// pending .ots to a complete, self-contained Bitcoin proof and writes a small
-// {slug}.btc.json sidecar (block height/hash/time) that the proof panel reads
-// to link the real block. Idempotent: it only commits when something changed.
+type OtsLib = {
+  DetachedTimestampFile: { deserialize: (b: Uint8Array) => unknown };
+  info: (d: unknown) => string;
+  upgrade: (d: unknown) => Promise<boolean>;
+};
+
+type UpgradeResult =
+  | { ok: false; status: string }
+  | { ok: true; upgraded: boolean; block: number | null };
+
+// Upgrade one pending .ots file in the repo to a complete Bitcoin proof, if
+// Bitcoin has confirmed it. Only commits when the proof actually changed.
+async function upgradeOts(O: OtsLib, otsPath: string, label: string): Promise<UpgradeResult> {
+  const got = await getBinaryFileFromGitHub(otsPath);
+  if (!got.ok) return { ok: false, status: got.missing ? "no .ots" : `read error: ${got.error}` };
+  const detached = O.DetachedTimestampFile.deserialize(
+    new Uint8Array(Buffer.from(got.base64, "base64"))
+  );
+
+  let upgraded = false;
+  try {
+    upgraded = await O.upgrade(detached);
+  } catch {
+    /* calendars unreachable — try again next run */
+  }
+
+  if (upgraded) {
+    const newB64 = Buffer.from(
+      (detached as { serializeToBytes: () => Uint8Array }).serializeToBytes()
+    ).toString("base64");
+    const up = await retryCommit(() =>
+      updateBinaryFileOnGitHub(
+        otsPath,
+        newB64,
+        got.sha,
+        `Upgrade OpenTimestamps proof for ${label} (Bitcoin attestation)`
+      )
+    );
+    if (!up.ok) return { ok: false, status: `upgrade commit failed: ${up.error}` };
+  }
+
+  const heights = [...O.info(detached).matchAll(/BitcoinBlockHeaderAttestation\((\d+)\)/g)].map(
+    (m) => Number(m[1])
+  );
+  return { ok: true, upgraded, block: heights.length ? Math.min(...heights) : null };
+}
+
+// Daily job: a freshly made OpenTimestamps proof is "pending" (calendar-only)
+// until Bitcoin confirms it ~a day later. This upgrades any pending proof to a
+// complete, self-contained Bitcoin proof:
+//   - each chapter's original proof ({slug}.ots), plus a small {slug}.btc.json
+//     sidecar (block height/hash/time) that the proof panel reads;
+//   - each add-on proof ({slug}.add-*.ots), made when something was appended.
+// Idempotent: it only commits when something changed.
 export async function POST(req: Request) {
   const secret = process.env.CRON_SECRET;
   const auth = req.headers.get("authorization") || "";
@@ -28,12 +79,7 @@ export async function POST(req: Request) {
   }
 
   const otsMod = await import("opentimestamps");
-  const OTS = (otsMod as unknown as { default?: unknown }).default ?? otsMod;
-  const O = OTS as {
-    DetachedTimestampFile: { deserialize: (b: Uint8Array) => unknown };
-    info: (d: unknown) => string;
-    upgrade: (d: unknown) => Promise<boolean>;
-  };
+  const O = ((otsMod as unknown as { default?: unknown }).default ?? otsMod) as OtsLib;
 
   const chapters = loadChapters();
   const results: Record<string, string> = {};
@@ -41,51 +87,21 @@ export async function POST(req: Request) {
 
   for (const c of chapters) {
     const slug = c.slug;
-    const otsPath = `public/proofs/ots/${slug}.ots`;
     try {
-      const got = await getBinaryFileFromGitHub(otsPath);
-      if (!got.ok) {
-        results[slug] = got.missing ? "no .ots" : `read error: ${got.error}`;
+      const r = await upgradeOts(O, `public/proofs/ots/${slug}.ots`, slug);
+      if (!r.ok) {
+        results[slug] = r.status;
         continue;
       }
-      const bytes = Buffer.from(got.base64, "base64");
-      const detached = O.DetachedTimestampFile.deserialize(new Uint8Array(bytes));
-
-      let upgraded = false;
-      try {
-        upgraded = await O.upgrade(detached);
-      } catch {
-        /* calendars unreachable — try again next run */
+      if (r.upgraded) anyChange = true;
+      if (r.block == null) {
+        results[slug] = r.upgraded ? "upgraded (no block yet?)" : "still pending";
+        continue;
       }
-
-      if (upgraded) {
-        const newB64 = Buffer.from(
-          (detached as { serializeToBytes: () => Uint8Array }).serializeToBytes()
-        ).toString("base64");
-        const up = await updateBinaryFileOnGitHub(
-          otsPath,
-          newB64,
-          got.sha,
-          `Upgrade OpenTimestamps proof for ${slug} (Bitcoin attestation)`
-        );
-        if (!up.ok) {
-          results[slug] = `upgrade commit failed: ${up.error}`;
-          continue;
-        }
-        anyChange = true;
-      }
+      const block = r.block;
 
       // Whether we just upgraded or it was already confirmed, make sure the
       // sidecar reflects the earliest Bitcoin block.
-      const heights = [...O.info(detached).matchAll(/BitcoinBlockHeaderAttestation\((\d+)\)/g)].map(
-        (m) => Number(m[1])
-      );
-      if (!heights.length) {
-        results[slug] = upgraded ? "upgraded (no block yet?)" : "still pending";
-        continue;
-      }
-      const block = Math.min(...heights);
-
       const sidecarPath = `public/proofs/ots/${slug}.btc.json`;
       const existing = await getFileFromGitHub(sidecarPath);
       const alreadyCorrect =
@@ -97,7 +113,7 @@ export async function POST(req: Request) {
           }
         })();
       if (alreadyCorrect) {
-        results[slug] = upgraded ? `upgraded; block ${block}` : `ok; block ${block}`;
+        results[slug] = r.upgraded ? `upgraded; block ${block}` : `ok; block ${block}`;
         continue;
       }
 
@@ -118,6 +134,33 @@ export async function POST(req: Request) {
       results[slug] = `block ${block} recorded`;
     } catch (e) {
       results[slug] = `error: ${e instanceof Error ? e.message : String(e)}`;
+    }
+  }
+
+  // Add-on proofs. Listed from the repo itself, so one made by the admin since
+  // the last deploy is still found. No sidecar: the proof page reads the block
+  // straight out of the upgraded .ots.
+  const dir = await listDirOnGitHub("public/proofs/ots");
+  if (!dir.ok) {
+    results["add-ons"] = `could not list proofs: ${dir.error}`;
+  } else {
+    for (const name of dir.names.filter((n) => /\.add-[\w-]+\.ots$/.test(n)).sort()) {
+      try {
+        const r = await upgradeOts(O, `public/proofs/ots/${name}`, name.replace(/\.ots$/, ""));
+        if (!r.ok) {
+          results[name] = r.status;
+          continue;
+        }
+        if (r.upgraded) anyChange = true;
+        results[name] =
+          r.block == null
+            ? "still pending"
+            : r.upgraded
+              ? `upgraded; block ${r.block}`
+              : `ok; block ${r.block}`;
+      } catch (e) {
+        results[name] = `error: ${e instanceof Error ? e.message : String(e)}`;
+      }
     }
   }
 

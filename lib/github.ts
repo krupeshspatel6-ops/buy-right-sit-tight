@@ -4,7 +4,7 @@
 
 export type CommitResult =
   | { ok: true; sha?: string }
-  | { ok: false; error: string; code: "exists" | "config" | "api" };
+  | { ok: false; error: string; code: "exists" | "config" | "api" | "conflict" };
 
 export async function createFileOnGitHub(
   relPath: string,
@@ -41,15 +41,22 @@ export async function createFileOnGitHub(
     const j = await res.json().catch(() => ({}));
     return { ok: true, sha: j?.commit?.sha };
   }
-  if (res.status === 422 || res.status === 409) {
+  if (res.status === 422) {
     return {
       ok: false,
       error: "That chapter already exists — published chapters are never overwritten.",
       code: "exists",
     };
   }
+  if (res.status === 409) {
+    return { ok: false, error: "GitHub was busy with another commit (409) — try again.", code: "conflict" };
+  }
   const t = await res.text().catch(() => "");
-  return { ok: false, error: `GitHub API ${res.status}: ${t.slice(0, 200)}`, code: "api" };
+  return {
+    ok: false,
+    error: `GitHub API ${res.status}: ${t.slice(0, 200)}`,
+    code: res.status === 409 ? "conflict" : "api",
+  };
 }
 
 // Read a file's current content + blob sha (needed to update it).
@@ -112,7 +119,11 @@ export async function updateFileOnGitHub(
     return { ok: true, sha: j?.commit?.sha };
   }
   const t = await res.text().catch(() => "");
-  return { ok: false, error: `GitHub API ${res.status}: ${t.slice(0, 200)}`, code: "api" };
+  return {
+    ok: false,
+    error: `GitHub API ${res.status}: ${t.slice(0, 200)}`,
+    code: res.status === 409 ? "conflict" : "api",
+  };
 }
 
 // Commit an already-base64-encoded binary file (e.g. a proof screenshot) to the
@@ -144,11 +155,18 @@ export async function createBinaryFileOnGitHub(
     const j = await res.json().catch(() => ({}));
     return { ok: true, sha: j?.commit?.sha };
   }
-  if (res.status === 422 || res.status === 409) {
+  if (res.status === 422) {
     return { ok: false, error: "A file with that name already exists.", code: "exists" };
   }
+  if (res.status === 409) {
+    return { ok: false, error: "GitHub was busy with another commit (409) — try again.", code: "conflict" };
+  }
   const t = await res.text().catch(() => "");
-  return { ok: false, error: `GitHub API ${res.status}: ${t.slice(0, 200)}`, code: "api" };
+  return {
+    ok: false,
+    error: `GitHub API ${res.status}: ${t.slice(0, 200)}`,
+    code: res.status === 409 ? "conflict" : "api",
+  };
 }
 
 // Read a binary file's base64 content + blob sha (for upgrading .ots proofs).
@@ -205,7 +223,11 @@ export async function updateBinaryFileOnGitHub(
     return { ok: true, sha: j?.commit?.sha };
   }
   const t = await res.text().catch(() => "");
-  return { ok: false, error: `GitHub API ${res.status}: ${t.slice(0, 200)}`, code: "api" };
+  return {
+    ok: false,
+    error: `GitHub API ${res.status}: ${t.slice(0, 200)}`,
+    code: res.status === 409 ? "conflict" : "api",
+  };
 }
 
 // After committing, trigger a production deploy so the change goes live.
@@ -218,4 +240,50 @@ export async function triggerVercelDeploy(): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+// Run a GitHub write, retrying when GitHub is briefly busy (409 conflict, 5xx,
+// or a network error). "exists" and "config" are final answers, not retried.
+export async function retryCommit(
+  fn: () => Promise<CommitResult>,
+  tries = 4
+): Promise<CommitResult> {
+  let last: CommitResult = { ok: false, error: "not run", code: "api" };
+  for (let i = 0; i < tries; i++) {
+    try {
+      last = await fn();
+    } catch (e) {
+      last = { ok: false, error: e instanceof Error ? e.message : String(e), code: "api" };
+    }
+    if (last.ok || last.code === "exists" || last.code === "config") return last;
+    if (i < tries - 1) await new Promise((r) => setTimeout(r, 800 * (i + 1)));
+  }
+  return last;
+}
+
+// List the file names in a repo folder (used to find add-on proof files).
+export async function listDirOnGitHub(
+  relDir: string
+): Promise<{ ok: true; names: string[] } | { ok: false; error: string }> {
+  const token = process.env.GITHUB_TOKEN;
+  const repo = process.env.GITHUB_REPO || "krupeshspatel6-ops/buy-right-sit-tight";
+  const branch = process.env.GITHUB_BRANCH || "main";
+  if (!token) return { ok: false, error: "GITHUB_TOKEN is not set." };
+  const encodedPath = relDir.split("/").map(encodeURIComponent).join("/");
+  const res = await fetch(
+    `https://api.github.com/repos/${repo}/contents/${encodedPath}?ref=${branch}`,
+    {
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: "application/vnd.github+json",
+        "User-Agent": "brst-admin",
+        "X-GitHub-Api-Version": "2022-11-28",
+      },
+      cache: "no-store",
+    }
+  );
+  if (!res.ok) return { ok: false, error: `GitHub API ${res.status}` };
+  const j = await res.json();
+  if (!Array.isArray(j)) return { ok: false, error: "not a folder" };
+  return { ok: true, names: j.map((e: { name?: string }) => String(e.name || "")).filter(Boolean) };
 }

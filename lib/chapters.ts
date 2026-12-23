@@ -185,6 +185,14 @@ export function chapterOtsUrl(slug: string): string | null {
   return fs.existsSync(path.join(process.cwd(), rel)) ? `/proofs/ots/${slug}.ots` : null;
 }
 
+// A chapter that has had an add-on appended keeps a byte-exact copy of itself as
+// first published; the original timestamp proof is checked against that copy.
+// Present = the chapter has add-ons; null = it is still exactly as published.
+export function chapterSealedUrl(slug: string): string | null {
+  const rel = path.join("public", "proofs", "ots", `${slug}.sealed.md`);
+  return fs.existsSync(path.join(process.cwd(), rel)) ? `/proofs/ots/${slug}.sealed.md` : null;
+}
+
 // Once a chapter's timestamp confirms on Bitcoin, a small sidecar records the
 // block it landed in (written by the OTS upgrade job). Present = confirmed;
 // absent = still pending (settles ~a day after publishing).

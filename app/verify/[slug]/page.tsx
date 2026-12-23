@@ -75,7 +75,7 @@ export default async function VerifyPage({ params }: { params: Promise<{ slug: s
           <span className="text-2xl" aria-hidden>{verdict.icon}</span>
           <span className="text-lg font-bold">{verdict.title}</span>
         </div>
-        {v.block && (
+        {v.block && !v.sealedCopy && (
           <p className="mt-3 text-sm leading-relaxed">
             This chapter&apos;s exact text was locked into{" "}
             <b>Bitcoin block #{v.block.toLocaleString("en-US")}</b>, mined on{" "}
@@ -84,6 +84,25 @@ export default async function VerifyPage({ params }: { params: Promise<{ slug: s
             Anyone who tried to backdate or edit it would produce a different fingerprint that
             wouldn&apos;t match this block.
           </p>
+        )}
+        {v.block && v.sealedCopy && (
+          <>
+            <p className="mt-3 text-sm leading-relaxed">
+              The <b>original chapter, exactly as first published</b>, was locked into{" "}
+              <b>Bitcoin block #{v.block.toLocaleString("en-US")}</b>, mined on{" "}
+              <b>{fmtTime(v.blockTime)}</b>. That means it already existed by then, and that
+              original text <b>hasn&apos;t been changed since</b> — proven by the Bitcoin
+              network, not by us. Anyone who tried to backdate or edit it would produce a
+              different fingerprint that wouldn&apos;t match this block.
+            </p>
+            <p className="mt-2 text-sm leading-relaxed">
+              <b>Since then, dated add-ons have been appended below the original</b> (a later
+              buy, a note). They never rewrite it.{" "}
+              {v.addOns.length > 0
+                ? "Each add-on has its own separate timestamp, shown further down."
+                : "The public commit history shows each one with its date."}
+            </p>
+          </>
         )}
         {!v.block && v.error && <p className="mt-3 text-sm text-ink-soft">{v.error}</p>}
       </div>
@@ -99,13 +118,14 @@ export default async function VerifyPage({ params }: { params: Promise<{ slug: s
         <li className="rounded-xl border border-wall-dark bg-white px-4 py-3">
           <div className="flex items-center gap-2 text-sm font-bold">
             <span aria-hidden>{v.fileMatches ? "✅" : "⚠️"}</span>
-            1 · The proof is for this exact chapter
+            1 · The proof is for this exact {v.sealedCopy ? "original chapter" : "chapter"}
           </div>
           <p className="mt-1 text-sm text-ink-soft">
             The{" "}
             <a href={v.rawFileUrl} target="_blank" rel="noreferrer" className="text-tape underline">
-              chapter file
+              {v.sealedCopy ? "original chapter file" : "chapter file"}
             </a>{" "}
+            {v.sealedCopy && "(kept byte-for-byte as it was first published, before any add-on) "}
             has a unique SHA-256 fingerprint. It matches the fingerprint recorded inside the
             timestamp proof — so the proof can only belong to this text, unchanged.
           </p>
@@ -159,7 +179,8 @@ export default async function VerifyPage({ params }: { params: Promise<{ slug: s
           <p className="mt-1 text-sm text-ink-soft">
             Block #{v.block?.toLocaleString("en-US") ?? "—"} was mined on{" "}
             <b className="text-ink">{fmtTime(v.blockTime)}</b> — the blockchain&apos;s own clock,
-            which no one can rewind. So this chapter provably existed by then.
+            which no one can rewind. So {v.sealedCopy ? "the original chapter" : "this chapter"}{" "}
+            provably existed by then.
           </p>
           <p className="mt-2 rounded-md bg-wall/50 px-3 py-2 text-[12px] text-ink-soft">
             <b className="text-ink">A note on the time:</b> we show it in <b>UTC</b> — the fixed,
@@ -169,6 +190,79 @@ export default async function VerifyPage({ params }: { params: Promise<{ slug: s
           </p>
         </li>
       </ol>
+
+      {/* Add-ons appended after the original, each with its own proof */}
+      {v.addOns.length > 0 && (
+        <>
+          <h2 className="mt-8 text-lg font-bold">Add-ons since the original</h2>
+          <p className="mt-1 text-sm text-ink-soft">
+            Each time something is appended to this chapter, the chapter as it then stands gets
+            its own timestamp. The original proof above is never replaced.
+          </p>
+          <ul className="mt-4 space-y-4">
+            {v.addOns.map((a) => {
+              const aMempool = a.blockHash ? `https://mempool.space/block/${a.blockHash}` : null;
+              return (
+                <li key={a.name} className="rounded-xl border border-wall-dark bg-white px-4 py-3">
+                  <div className="flex items-center gap-2 text-sm font-bold">
+                    <span aria-hidden>{a.block ? (a.rootMatches === false ? "⚠️" : "✅") : "⏳"}</span>
+                    Add-on stamped{a.stampedOn ? ` ${formatDate(a.stampedOn)}` : ""}
+                  </div>
+                  <p className="mt-1 text-sm text-ink-soft">
+                    {a.matchesCurrent === true && (
+                      <>
+                        This stamp&apos;s fingerprint matches the{" "}
+                        <a href={v.currentFileUrl} target="_blank" rel="noreferrer" className="text-tape underline">
+                          chapter as it stands today
+                        </a>
+                        .{" "}
+                      </>
+                    )}
+                    {a.matchesCurrent === false && (
+                      <>This stamp covers the chapter as it stood right after this add-on; something was appended again later. </>
+                    )}
+                    {a.matchesCurrent === null && (
+                      <>Couldn&apos;t fetch today&apos;s chapter file to compare just now. </>
+                    )}
+                    {a.block ? (
+                      <>
+                        It is locked into{" "}
+                        {aMempool ? (
+                          <a href={aMempool} target="_blank" rel="noreferrer" className="text-tape underline">
+                            Bitcoin block #{a.block.toLocaleString("en-US")}
+                          </a>
+                        ) : (
+                          <>Bitcoin block #{a.block.toLocaleString("en-US")}</>
+                        )}
+                        {a.blockTime ? <>, mined on <b className="text-ink">{fmtTime(a.blockTime)}</b></> : null}.
+                        {a.rootMatches === null && " (Couldn't reach the block explorer to double-check just now.)"}
+                      </>
+                    ) : (
+                      <>
+                        <b className="text-ink">Waiting for Bitcoin to confirm it</b> — that
+                        normally takes about a day after the add-on. Until then the stamp is
+                        held by the public OpenTimestamps calendars.
+                      </>
+                    )}
+                  </p>
+                  <dl className="mt-2 space-y-1 text-[12px]">
+                    <div>
+                      <dt className="text-ink-soft">Fingerprint inside this add-on&apos;s proof</dt>
+                      <dd><Hash value={a.otsFileHash} /></dd>
+                    </div>
+                    <div>
+                      <dt className="text-ink-soft">Proof file</dt>
+                      <dd>
+                        <a href={a.otsUrl} className="text-tape underline">{a.name}</a>
+                      </dd>
+                    </div>
+                  </dl>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
 
       {/* Do it yourself */}
       <div className="mt-8 rounded-xl border border-dashed border-wall-dark bg-white px-5 py-4 text-sm leading-relaxed text-ink-soft">
@@ -180,7 +274,7 @@ export default async function VerifyPage({ params }: { params: Promise<{ slug: s
         )}{" "}
         and the{" "}
         <a href={v.rawFileUrl} target="_blank" rel="noreferrer" className="text-tape underline">
-          chapter file
+          {v.sealedCopy ? "original chapter file" : "chapter file"}
         </a>
         , then drop both into{" "}
         <a href="https://opentimestamps.org" target="_blank" rel="noreferrer" className="text-tape underline">

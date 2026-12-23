@@ -15,6 +15,7 @@ import {
   firstBuyDate,
   totalShares,
   chapterOtsUrl,
+  chapterSealedUrl,
   chapterBitcoinProof,
   type Chapter,
 } from "@/lib/chapters";
@@ -503,6 +504,7 @@ export default async function Home() {
             proofs={c.proofs}
             otsUrl={chapterOtsUrl(c.slug)}
             btc={chapterBitcoinProof(c.slug)}
+            sealedUrl={chapterSealedUrl(c.slug)}
           />
 
           <div className="mb-3">

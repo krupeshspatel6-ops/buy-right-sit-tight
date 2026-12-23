@@ -13,6 +13,7 @@ export default function ProofPanel({
   proofs,
   otsUrl,
   btc,
+  sealedUrl,
 }: {
   slug: string;
   ticker: string;
@@ -20,6 +21,8 @@ export default function ProofPanel({
   proofs: string[];
   otsUrl?: string | null;
   btc?: BitcoinProof | null;
+  // Set when the chapter has had add-ons: the kept copy of it as first published.
+  sealedUrl?: string | null;
 }) {
   return (
     <div className="mb-6 rounded-xl border border-dashed border-wall-dark bg-white px-5 py-4">
@@ -60,7 +63,7 @@ export default function ProofPanel({
             <b>Anchored to the Bitcoin blockchain.</b>{" "}
             {btc ? (
               <>
-                This chapter&apos;s fingerprint is locked into{" "}
+                {sealedUrl ? "The original chapter’s" : "This chapter’s"} fingerprint is locked into{" "}
                 <a
                   href={`https://mempool.space/block/${btc.hash}`}
                   target="_blank"
@@ -71,6 +74,9 @@ export default function ProofPanel({
                 </a>{" "}
                 ({formatDate(new Date(btc.time * 1000).toISOString())}) — a timestamp nobody can
                 forge or backdate, not even me.
+                {sealedUrl && (
+                  <> Add-ons appended since then never replace that proof; each gets its own timestamp.</>
+                )}
                 <span className="mt-2 block">
                   <Link
                     href={`/verify/${slug}`}
@@ -83,12 +89,12 @@ export default function ProofPanel({
                   Prefer to do it yourself? Grab the{" "}
                   <a href={otsUrl} className="underline">.ots proof</a> and the{" "}
                   <a
-                    href={chapterFileUrl(slug)}
+                    href={sealedUrl || chapterFileUrl(slug)}
                     target="_blank"
                     rel="noreferrer"
                     className="underline"
                   >
-                    chapter file
+                    {sealedUrl ? "original chapter file" : "chapter file"}
                   </a>{" "}
                   and drop both into{" "}
                   <a
