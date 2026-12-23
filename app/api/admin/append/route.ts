@@ -1,9 +1,62 @@
 import { NextResponse } from "next/server";
-import { appendBuyToFile, appendNoteToFile } from "@/lib/chapter-file";
-import { getFileFromGitHub, updateFileOnGitHub, triggerVercelDeploy } from "@/lib/github";
+import matter from "gray-matter";
+import { appendBuyToFile, appendNoteToFile, appendProofToFile } from "@/lib/chapter-file";
+import {
+  getFileFromGitHub,
+  updateFileOnGitHub,
+  getBinaryFileFromGitHub,
+  createBinaryFileOnGitHub,
+  updateBinaryFileOnGitHub,
+  triggerVercelDeploy,
+} from "@/lib/github";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
+
+// Fetch the live USD/{currency} rate (native units per 1 USD).
+async function liveFx(currency: string): Promise<number | undefined> {
+  try {
+    const r = await fetch(
+      `https://query1.finance.yahoo.com/v8/finance/chart/USD${currency}=X?range=5d&interval=1d`,
+      { headers: { "User-Agent": "Mozilla/5.0" }, cache: "no-store" }
+    );
+    const j = await r.json();
+    const p = j?.chart?.result?.[0]?.meta?.regularMarketPrice;
+    return Number(p) > 0 ? Number(p) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// Re-anchor the (now longer) chapter to Bitcoin via OpenTimestamps. An append
+// changes the file, so the old stamp no longer matches; we stamp the new text
+// and overwrite the .ots. The ORIGINAL stays provable via the git commit
+// history (every version is timestamped by GitHub and never force-pushed).
+async function restampOts(slug: string, fileText: string): Promise<boolean> {
+  try {
+    const otsMod = await import("opentimestamps");
+    const OTS = (otsMod as unknown as { default?: unknown }).default ?? otsMod;
+    const { createHash } = await import("node:crypto");
+    const O = OTS as {
+      DetachedTimestampFile: { fromHash: (op: unknown, hash: Buffer) => { serializeToBytes: () => Uint8Array } };
+      Ops: { OpSHA256: new () => unknown };
+      stamp: (d: unknown) => Promise<void>;
+    };
+    const digest = createHash("sha256").update(Buffer.from(fileText, "utf8")).digest();
+    const detached = O.DetachedTimestampFile.fromHash(new O.Ops.OpSHA256(), digest);
+    await O.stamp(detached);
+    const b64 = Buffer.from(detached.serializeToBytes()).toString("base64");
+    const otsPath = `public/proofs/ots/${slug}.ots`;
+    const existing = await getBinaryFileFromGitHub(otsPath);
+    const msg = `Re-stamp ${slug}.ots after append (OpenTimestamps)`;
+    const res = existing.ok
+      ? await updateBinaryFileOnGitHub(otsPath, b64, existing.sha, msg)
+      : await createBinaryFileOnGitHub(otsPath, b64, msg);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
 
 // Auth is enforced by proxy.ts. APPEND-ONLY: this route can only ADD an add-on
 // buy and/or a dated note to an existing chapter. It never rewrites the original
@@ -11,8 +64,9 @@ export const dynamic = "force-dynamic";
 export async function POST(req: Request) {
   const body = (await req.json().catch(() => ({}))) as {
     slug?: string;
-    buy?: { date?: string; price?: number; shares?: number; note?: string };
+    buy?: { date?: string; price?: number; shares?: number; note?: string; fx?: number };
     note?: string;
+    proofs?: string[];
     deploy?: boolean;
   };
   const slug = String(body.slug || "").replace(/[^a-z0-9-]/g, "");
@@ -26,9 +80,12 @@ export async function POST(req: Request) {
     Number(body.buy.shares) > 0 &&
     String(body.buy.date || "").trim();
   const noteText = String(body.note || "").trim();
-  if (!hasBuy && !noteText) {
+  const proofPaths = (Array.isArray(body.proofs) ? body.proofs : [])
+    .map((p) => String(p || "").trim())
+    .filter((p) => p.startsWith("/proofs/"));
+  if (!hasBuy && !noteText && !proofPaths.length) {
     return NextResponse.json(
-      { ok: false, error: "Add an add-on buy, a note, or both." },
+      { ok: false, error: "Add an add-on buy, a note, or a screenshot." },
       { status: 400 }
     );
   }
@@ -42,6 +99,23 @@ export async function POST(req: Request) {
     );
   }
 
+  // A foreign chapter's add-on buy converts USD→native at a DIFFERENT rate than
+  // the first buy, so each buy records its own fx. Read the chapter's currency
+  // from its frontmatter; if non-USD, use the supplied fx or fetch it live.
+  const currency = String((matter(file.content).data?.currency as string) || "USD")
+    .toUpperCase()
+    .replace(/[^A-Z]/g, "");
+  let buyFx: number | undefined;
+  if (hasBuy && currency && currency !== "USD") {
+    buyFx = Number(body.buy?.fx) > 0 ? Number(body.buy?.fx) : await liveFx(currency);
+    if (!buyFx) {
+      return NextResponse.json(
+        { ok: false, error: `Couldn't get the USD/${currency} rate — enter it in the FX field and retry.` },
+        { status: 400 }
+      );
+    }
+  }
+
   let content = file.content;
   const summary: string[] = [];
   if (hasBuy && body.buy) {
@@ -49,9 +123,15 @@ export async function POST(req: Request) {
       date: String(body.buy.date),
       price: Number(body.buy.price),
       shares: Number(body.buy.shares),
+      fx: buyFx,
       note: body.buy.note ? String(body.buy.note) : "added on",
     });
-    summary.push(`add-on buy ${body.buy.shares} @ $${body.buy.price}`);
+    const priceLabel = currency && currency !== "USD" ? `${body.buy.price} ${currency}` : `$${body.buy.price}`;
+    summary.push(`add-on buy ${body.buy.shares} @ ${priceLabel}`);
+  }
+  for (const p of proofPaths) content = appendProofToFile(content, p);
+  if (proofPaths.length) {
+    summary.push(proofPaths.length === 1 ? "a screenshot" : `${proofPaths.length} screenshots`);
   }
   if (noteText) {
     const label = new Date(hasBuy ? String(body.buy!.date) : Date.now()).toLocaleDateString(
@@ -72,6 +152,10 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: commit.error }, { status: 502 });
   }
 
+  // Re-stamp when a buy or a proof changed the evidentiary record; a prose-only
+  // note still changes the file, but the git commit time is proof enough for it.
+  const restamped = hasBuy || proofPaths.length ? await restampOts(slug, content) : false;
+
   const deployed = body.deploy !== false ? await triggerVercelDeploy() : false;
-  return NextResponse.json({ ok: true, slug, appended: summary, deployed });
+  return NextResponse.json({ ok: true, slug, appended: summary, restamped, deployed });
 }

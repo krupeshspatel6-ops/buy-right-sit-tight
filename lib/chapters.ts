@@ -8,6 +8,7 @@ export type Buy = {
   price: number;
   shares: number;
   note?: string;
+  fx?: number; // native units per 1 USD at THIS buy (multi-buy foreign positions)
 };
 
 export type Sell = {
@@ -145,9 +146,22 @@ export function toUsdAtBuy(c: Chapter, nativeAmount: number): number {
   return nativeAmount / c.fxAtBuy;
 }
 
-// Cost basis in USD (fixed, at the purchase FX rate) — what the ledger sums.
+// Cost basis in USD. For a foreign position each buy converts at its own FX
+// rate (buy.fx, falling back to the chapter rate), so a position built up over
+// time at different exchange rates stays exact.
 export function costBasisUsd(c: Chapter): number {
-  return toUsdAtBuy(c, costBasis(c));
+  if (!isForeign(c)) return costBasis(c);
+  return c.buys.reduce((sum, b) => {
+    const rate = b.fx && b.fx > 0 ? b.fx : c.fxAtBuy;
+    return sum + (rate ? (b.price * b.shares) / rate : b.price * b.shares);
+  }, 0);
+}
+
+// USD per share for ONE buy (for the dual-currency buy row); undefined for USD.
+export function buyUsdPerShare(c: Chapter, b: Buy): number | undefined {
+  if (!isForeign(c)) return undefined;
+  const rate = b.fx && b.fx > 0 ? b.fx : c.fxAtBuy;
+  return rate ? b.price / rate : undefined;
 }
 
 // Format a native price, with the USD equivalent in parentheses for foreign

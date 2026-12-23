@@ -8,7 +8,7 @@ import { formatFillTime } from "@/lib/format";
 import { entryMeta } from "@/lib/entry-source";
 import BrandMark from "@/components/BrandMark";
 
-type Existing = { chapter: number; ticker: string; title: string; status: string };
+type Existing = { chapter: number; ticker: string; title: string; status: string; currency?: string };
 
 function pad(n: number) {
   return String(n).padStart(2, "0");
@@ -79,6 +79,9 @@ export default function AdminEditor({
   const [apShares, setApShares] = useState("");
   const [apBuyNote, setApBuyNote] = useState("added on the way down");
   const [apNote, setApNote] = useState("");
+  const [apProofImgs, setApProofImgs] = useState<{ path: string; dataUrl: string }[]>([]);
+  const [apUploading, setApUploading] = useState(false);
+  const [apUpErr, setApUpErr] = useState("");
   const [apStatus, setApStatus] = useState<{ kind: "idle" | "busy" | "ok" | "err"; msg?: string }>(
     { kind: "idle" }
   );
@@ -122,6 +125,12 @@ export default function AdminEditor({
   const usdCost = currency !== "USD" && previewFx ? cost / previewFx : null;
   const usdPerShare = currency !== "USD" && previewFx && priceNum > 0 ? priceNum / previewFx : null;
 
+  // Native currency of the chapter chosen in the append panel (so a foreign
+  // chapter's add-on buy is entered in its own currency, rate fetched live).
+  const apCurrency = (
+    existing.find((c) => slugOf(c.chapter, c.ticker) === apSlug)?.currency || "USD"
+  ).toUpperCase();
+
   async function askAI(mode: "improve" | "questions") {
     setAi({ busy: true, text: "", mode });
     try {
@@ -150,8 +159,8 @@ export default function AdminEditor({
     const price = Number(apPrice);
     const shares = Number(apShares);
     const hasBuy = price > 0 && shares > 0;
-    if (!hasBuy && !apNote.trim()) {
-      setApStatus({ kind: "err", msg: "Add an add-on buy, a note, or both." });
+    if (!hasBuy && !apNote.trim() && apProofImgs.length === 0) {
+      setApStatus({ kind: "err", msg: "Add an add-on buy, a note, or a screenshot." });
       return;
     }
     setApStatus({ kind: "busy", msg: "Appending…" });
@@ -165,6 +174,7 @@ export default function AdminEditor({
             ? { date: toISOWithOffset(apWhen), price, shares, note: apBuyNote }
             : undefined,
           note: apNote.trim() || undefined,
+          proofs: apProofImgs.map((p) => p.path),
         }),
       });
       const data = await resp.json();
@@ -176,11 +186,50 @@ export default function AdminEditor({
         setApPrice("");
         setApShares("");
         setApNote("");
+        setApProofImgs([]);
       } else {
         setApStatus({ kind: "err", msg: data.error || "Append failed." });
       }
     } catch (err) {
       setApStatus({ kind: "err", msg: err instanceof Error ? err.message : "Network error." });
+    }
+  }
+
+  // Upload a broker screenshot for the add-on buy (same store as the publish
+  // flow); the chapter number comes from the selected chapter's slug.
+  async function onApProofFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!apSlug) {
+      setApUpErr("Pick a chapter first.");
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setApUpErr("That image is over 5 MB — please shrink it first.");
+      return;
+    }
+    setApUpErr("");
+    setApUploading(true);
+    try {
+      const dataUrl: string = await new Promise((res, rej) => {
+        const r = new FileReader();
+        r.onload = () => res(String(r.result));
+        r.onerror = rej;
+        r.readAsDataURL(file);
+      });
+      const resp = await fetch("/api/admin/upload-proof", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ dataUrl, chapter: Number(apSlug.split("-")[0]) || 0 }),
+      });
+      const data = await resp.json();
+      if (data.ok) setApProofImgs((imgs) => [...imgs, { path: data.path, dataUrl }]);
+      else setApUpErr(data.error || "Upload failed.");
+    } catch {
+      setApUpErr("Upload failed — check your connection and try again.");
+    } finally {
+      setApUploading(false);
     }
   }
 
@@ -686,13 +735,51 @@ export default function AdminEditor({
                   <input className={field} value={apBuyNote} onChange={(e) => setApBuyNote(e.target.value)} placeholder="added on the way down" />
                 </div>
                 <div>
-                  <label className={label}>Price / share</label>
-                  <input className={field} value={apPrice} onChange={(e) => setApPrice(e.target.value)} placeholder="480.00" inputMode="decimal" />
+                  <label className={label}>Price / share{apCurrency !== "USD" ? ` · in ${apCurrency}` : ""}</label>
+                  <input className={field} value={apPrice} onChange={(e) => setApPrice(e.target.value)} placeholder={apCurrency === "USD" ? "480.00" : "45.29"} inputMode="decimal" />
                 </div>
                 <div>
                   <label className={label}>Shares</label>
                   <input className={field} value={apShares} onChange={(e) => setApShares(e.target.value)} placeholder="1.0" inputMode="decimal" />
                 </div>
+              </div>
+              {apCurrency !== "USD" && (
+                <p className="mt-1 text-xs text-ink-soft">
+                  Enter the price in {apCurrency}. I&apos;ll use the live USD/{apCurrency} rate for
+                  this buy automatically — same as when the chapter was first published.
+                </p>
+              )}
+
+              <div className="mt-4">
+                <label className={label}>Proof screenshot (optional)</label>
+                <label
+                  className={`inline-flex cursor-pointer items-center gap-2 rounded border border-wall-dark bg-white px-3 py-2 text-sm ${
+                    apUploading ? "opacity-50" : "hover:bg-tape/5"
+                  }`}
+                >
+                  {apUploading ? "Uploading…" : "📎 Upload broker screenshot"}
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif"
+                    className="hidden"
+                    disabled={apUploading}
+                    onChange={onApProofFile}
+                  />
+                </label>
+                {apProofImgs.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {apProofImgs.map((p) => (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img
+                        key={p.path}
+                        src={p.dataUrl}
+                        alt="Uploaded add-on proof"
+                        className="h-16 w-16 rounded border border-wall-dark object-cover"
+                      />
+                    ))}
+                  </div>
+                )}
+                {apUpErr && <p className="mt-1 text-xs text-loss">{apUpErr}</p>}
               </div>
 
               <label className={`${label} mt-4`}>Dated note / update (optional, Markdown)</label>

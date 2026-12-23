@@ -11,6 +11,7 @@ import {
   costBasisUsd,
   toUsdAtBuy,
   fmtPrice,
+  buyUsdPerShare,
   firstBuyDate,
   totalShares,
   chapterOtsUrl,
@@ -444,7 +445,7 @@ export default async function Home() {
                 <span className="font-bold">Buy{b.note ? ` — ${b.note}` : ""}</span>
                 <span className="text-ink-soft">{fmtTimestamp(b.date)}</span>
                 <span className="font-semibold">
-                  {fmtPrice(c, b.price)} × {b.shares}
+                  {fmtPrice(c, b.price, buyUsdPerShare(c, b))} × {b.shares}
                 </span>
               </div>
             ))}

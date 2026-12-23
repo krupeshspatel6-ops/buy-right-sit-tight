@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { renderMarkdown } from "@/lib/markdown";
-import { getChapter, loadChapters, costBasis, totalShares, firstBuyDate, chapterOtsUrl, chapterBitcoinProof, fmtPrice } from "@/lib/chapters";
+import { getChapter, loadChapters, costBasis, totalShares, firstBuyDate, chapterOtsUrl, chapterBitcoinProof, fmtPrice, buyUsdPerShare } from "@/lib/chapters";
 import { getChapterPerf, getChapterCandles } from "@/lib/quotes";
 import { formatFillTime, formatDate } from "@/lib/format";
 import BrandMark from "@/components/BrandMark";
@@ -86,7 +86,7 @@ export default async function ChapterPage({
                   Buy{b.note ? ` — ${b.note}` : ""}
                 </td>
                 <td className="px-4 py-3 whitespace-nowrap">{fmtTimestamp(b.date)}</td>
-                <td className="px-4 py-3 text-right">{fmtPrice(chapter, b.price)}</td>
+                <td className="px-4 py-3 text-right">{fmtPrice(chapter, b.price, buyUsdPerShare(chapter, b))}</td>
                 <td className="px-4 py-3 text-right">{b.shares}</td>
               </tr>
             ))}

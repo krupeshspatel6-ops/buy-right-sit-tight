@@ -28,7 +28,7 @@ export function chapterSlug(chapter: number, ticker: string): string {
   return `${String(chapter).padStart(2, "0")}-${t}`;
 }
 
-export type AddOnBuy = { date: string; price: number; shares: number; note?: string };
+export type AddOnBuy = { date: string; price: number; shares: number; note?: string; fx?: number };
 
 // Insert an add-on buy into the `buys:` list WITHOUT touching any existing line
 // — the original entries stay byte-identical; we only add new indented lines.
@@ -45,9 +45,33 @@ export function appendBuyToFile(original: string, buy: AddOnBuy): string {
     `  - date: "${buy.date}"`,
     `    price: ${buy.price}`,
     `    shares: ${buy.shares}`,
+    ...(buy.fx ? [`    fx: ${buy.fx}`] : []),
     ...(buy.note ? [`    note: ${JSON.stringify(buy.note)}`] : []),
   ];
   lines.splice(end, 0, ...entry);
+  return lines.join("\n");
+}
+
+// Append a proof-image path to the `proofs:` block WITHOUT touching existing
+// lines. If the chapter has no proofs block yet, create one just before the
+// exitTest: line (still inside the frontmatter).
+export function appendProofToFile(original: string, proofPath: string): string {
+  const p = proofPath.trim();
+  if (!p) return original;
+  const lines = original.split("\n");
+  const entry = `  - ${p}`;
+  const proofsIdx = lines.findIndex((l) => l.trimEnd() === "proofs:");
+  if (proofsIdx !== -1) {
+    let end = proofsIdx + 1;
+    while (end < lines.length && (lines[end].startsWith("  ") || lines[end].trim() === "")) end++;
+    while (end > proofsIdx + 1 && lines[end - 1].trim() === "") end--;
+    lines.splice(end, 0, entry);
+    return lines.join("\n");
+  }
+  const exitIdx = lines.findIndex((l) => l.trimStart().startsWith("exitTest:"));
+  const closeIdx = lines.findIndex((l, i) => i > 0 && l.trim() === "---");
+  const insertAt = exitIdx !== -1 ? exitIdx : closeIdx !== -1 ? closeIdx : lines.length;
+  lines.splice(insertAt, 0, "proofs:", entry);
   return lines.join("\n");
 }
 

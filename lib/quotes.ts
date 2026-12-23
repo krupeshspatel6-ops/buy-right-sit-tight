@@ -8,7 +8,6 @@ import {
   costBasisUsd,
   firstBuyDate,
   isForeign,
-  toUsdAtBuy,
   totalShares,
   yahooSymbol,
 } from "./chapters";
@@ -141,7 +140,8 @@ export type ChapterPerf = {
 export async function getChapterPerf(c: Chapter): Promise<ChapterPerf> {
   const stock = await fetchDaily(yahooSymbol(c));
   const nativeAvgCost = costBasis(c) / totalShares(c);
-  const usdAvgCost = toUsdAtBuy(c, nativeAvgCost);
+  // Weighted USD avg cost across all buys (each at its own FX rate).
+  const usdAvgCost = costBasisUsd(c) / totalShares(c);
   const lastRow = stock.length ? stock[stock.length - 1] : null;
   const nativeExit = c.sell ? c.sell.price : lastRow ? lastRow.close : null;
   const asOf = c.sell ? c.sell.date.slice(0, 10) : lastRow ? lastRow.date : null;

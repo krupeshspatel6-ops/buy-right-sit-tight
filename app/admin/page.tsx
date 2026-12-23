@@ -33,6 +33,7 @@ export default function AdminPage() {
     ticker: c.ticker,
     title: c.title,
     status: c.status,
+    currency: c.currency,
   }));
 
   return <AdminEditor nextChapter={nextChapter} existing={existing} />;
